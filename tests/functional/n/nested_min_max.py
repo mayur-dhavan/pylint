@@ -82,3 +82,17 @@ max(4, max(LIST3), 7)  # [nested-min-max]
 # (which yields ``[5, 6]``), not the non-equivalent ``max(*[1, 2], *[3, 4],
 # *[5, 6])`` (which yields ``6``).
 max([1, 2], max([3, 4], [5, 6]))  # [nested-min-max]
+
+
+# A single-argument inner call holds an iterable, so flattening it means
+# splatting that argument. If the argument's type cannot be inferred, no
+# rewrite is guaranteed to keep the result, so nothing is suggested.
+# https://github.com/pylint-dev/pylint/issues/9923
+def unknown_iterable(values):
+    """``values`` has no inferable type, so no suggestion is emitted."""
+    return min(0, min(values)), max(0, max(values))
+
+
+# Regression guard: a known sequence is still reported, with a splat.
+SEQUENCE = [1, 2, 3]
+max(4, max(SEQUENCE))  # [nested-min-max]
