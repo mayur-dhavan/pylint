@@ -1,0 +1,5 @@
+Fix a false positive for ``nested-min-max`` when the nested ``min()`` or
+``max()`` call takes a single argument whose type cannot be inferred: the
+suggested flattening compared the iterable itself rather than its elements,
+e.g. ``min(lo, hi, min(elements))`` was reported as rewritable to
+``min(lo, hi, elements)``.
