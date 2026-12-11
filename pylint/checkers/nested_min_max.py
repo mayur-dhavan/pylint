@@ -58,6 +58,30 @@ class NestedMinMaxChecker(BaseChecker):
         return None
 
     @classmethod
+    def _is_flattenable(cls, arg: nodes.Call) -> bool:
+        """Return whether ``arg`` can be merged into its parent min/max call.
+
+        An inner call taking a single argument only holds an iterable, so
+        flattening it means splatting that argument. When the argument's type
+        is unknown there is no rewrite that is guaranteed to keep the result,
+        so such calls are left alone instead of suggesting a wrong one.
+        """
+        if any(arg.nodes_of_class(nodes.GeneratorExp)):
+            # There is no clear better way to write these, so leave them alone.
+            return False
+        if len(arg.args) != 1:
+            return True
+        sole_arg = arg.args[0]
+        # A nested min/max call yields a single value (the matrix idiom, e.g.
+        # ``max(3, max(max(MATRIX)))``), so it is flattened as a plain arg.
+        if (
+            isinstance(sole_arg, nodes.Call)
+            and cls.maybe_get_inferred_min_max_call(sole_arg) is not None
+        ):
+            return True
+        return cls._is_splattable_expression(sole_arg)
+
+    @classmethod
     def get_redundant_calls(
         cls, node: nodes.Call, inferred_call: nodes.FunctionDef
     ) -> list[nodes.Call]:
@@ -77,6 +101,7 @@ class NestedMinMaxChecker(BaseChecker):
                 # silently dropped and the suggested call would change the
                 # result, e.g. ``max(a, max(b, c, key=k))``.
                 and not arg.keywords
+                and cls._is_flattenable(arg)
             )
         ]
 
@@ -96,13 +121,6 @@ class NestedMinMaxChecker(BaseChecker):
         splattable_args: set[int] = set()
         while len(redundant_calls) > 0:
             for i, arg in enumerate(fixed_node.args):
-                # Exclude any calls with generator expressions as there is no
-                # clear better suggestion for them.
-                if isinstance(arg, nodes.Call) and any(
-                    isinstance(a, nodes.GeneratorExp) for a in arg.args
-                ):
-                    return
-
                 if arg in redundant_calls:
                     if len(arg.args) == 1:
                         splattable_args.add(id(arg.args[0]))
@@ -148,20 +166,21 @@ class NestedMinMaxChecker(BaseChecker):
             confidence=INFERENCE,
         )
 
-    def _is_splattable_expression(self, arg: nodes.NodeNG) -> bool:
+    @classmethod
+    def _is_splattable_expression(cls, arg: nodes.NodeNG) -> bool:
         """Returns true if expression under min/max could be converted to splat
         expression.
         """
         # Support sequence addition (operator __add__)
         if isinstance(arg, nodes.BinOp) and arg.op == "+":
-            return self._is_splattable_expression(
+            return cls._is_splattable_expression(
                 arg.left
-            ) and self._is_splattable_expression(arg.right)
+            ) and cls._is_splattable_expression(arg.right)
         # Support dict merge (operator __or__)
         if isinstance(arg, nodes.BinOp) and arg.op == "|":
-            return self._is_splattable_expression(
+            return cls._is_splattable_expression(
                 arg.left
-            ) and self._is_splattable_expression(arg.right)
+            ) and cls._is_splattable_expression(arg.right)
 
         inferred = safe_infer(arg)
         if inferred and inferred.pytype() in {"builtins.list", "builtins.tuple"}:
